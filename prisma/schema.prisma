@@ -1,0 +1,365 @@
+// Guardian Bot - Prisma Schema
+// Production-grade moderation bot database
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// ─────────────────────────────────────────────
+// USERS
+// ─────────────────────────────────────────────
+
+model User {
+  id           String   @id @default(uuid())
+  telegramId   BigInt   @unique
+  username     String?
+  firstName    String?
+  lastName     String?
+  isBot        Boolean  @default(false)
+  reputation   Int      @default(0)
+  trustScore   Float    @default(1.0)    // 0.0–1.0 anti-fake scoring
+  vpnScore     Float    @default(0.0)    // 0.0–1.0 anti-VPN scoring
+  accountAge   DateTime?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  // Relations
+  warnings     Warning[]
+  bans         Ban[]
+  mutes        Mute[]
+  logs         ModerationLog[]
+  whitelist    Whitelist[]
+  chatMembers  ChatMember[]
+
+  @@index([telegramId])
+}
+
+// ─────────────────────────────────────────────
+// CHATS
+// ─────────────────────────────────────────────
+
+model Chat {
+  id              String      @id @default(uuid())
+  telegramId      BigInt      @unique
+  title           String?
+  type            ChatType    @default(GROUP)
+  isActive        Boolean     @default(true)
+  logChannelId    BigInt?
+  createdAt       DateTime    @default(now())
+  updatedAt       DateTime    @updatedAt
+
+  // Relations
+  settings        ChatSettings?
+  warnings        Warning[]
+  bans            Ban[]
+  mutes           Mute[]
+  logs            ModerationLog[]
+  whitelist       Whitelist[]
+  bannedWords     BannedWord[]
+  linkSettings    LinkSettings?
+  raidEvents      RaidEvent[]
+  members         ChatMember[]
+  editLogs        EditLog[]
+
+  @@index([telegramId])
+}
+
+enum ChatType {
+  GROUP
+  SUPERGROUP
+  CHANNEL
+  PRIVATE
+}
+
+// ─────────────────────────────────────────────
+// CHAT SETTINGS
+// ─────────────────────────────────────────────
+
+model ChatSettings {
+  id                    String   @id @default(uuid())
+  chatId                String   @unique
+  chat                  Chat     @relation(fields: [chatId], references: [id])
+
+  // Warning escalation
+  maxWarnings           Int      @default(3)
+  warnAction            Action   @default(MUTE)
+  muteDuration          Int      @default(3600)      // seconds
+  tempBanDuration       Int      @default(86400)     // seconds
+
+  // Filters
+  antiSpam              Boolean  @default(true)
+  antiLinks             Boolean  @default(true)
+  antiInvites           Boolean  @default(true)
+  antiBannedWords       Boolean  @default(true)
+  antiFlood             Boolean  @default(true)
+  antiEmoji             Boolean  @default(false)
+  maxEmoji              Int      @default(10)
+  antiObfuscation       Boolean  @default(true)
+  antiHiddenLinks       Boolean  @default(true)
+  antiMarkdownAbuse     Boolean  @default(true)
+
+  // Edit monitoring
+  monitorEdits          Boolean  @default(true)
+  editAction            EditAction @default(WARN_AND_DELETE)
+
+  // New members
+  verifyNewMembers      Boolean  @default(false)
+  captchaEnabled        Boolean  @default(false)
+  welcomeMessage        String?
+  autoMuteNewMembers    Boolean  @default(false)
+
+  // Anti-raid
+  raidMode              Boolean  @default(false)
+  raidThreshold         Int      @default(10)        // joins per minute
+  raidWindow            Int      @default(60)        // seconds
+
+  // AI moderation
+  aiModeration          Boolean  @default(false)
+  aiThreshold           Float    @default(0.75)      // confidence threshold
+
+  // Slow mode
+  slowMode              Int      @default(0)         // 0 = off, seconds between msgs
+
+  // Reputation
+  reputationEnabled     Boolean  @default(false)
+
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+}
+
+enum Action {
+  WARN
+  MUTE
+  TEMP_BAN
+  PERMANENT_BAN
+  DELETE
+  KICK
+}
+
+enum EditAction {
+  IGNORE
+  WARN
+  MUTE
+  WARN_AND_DELETE
+  DELETE
+}
+
+// ─────────────────────────────────────────────
+// WARNINGS
+// ─────────────────────────────────────────────
+
+model Warning {
+  id          String   @id @default(uuid())
+  userId      String
+  chatId      String
+  reason      String?
+  count       Int      @default(1)
+  issuedById  String?
+  createdAt   DateTime @default(now())
+
+  user        User     @relation(fields: [userId], references: [id])
+  chat        Chat     @relation(fields: [chatId], references: [id])
+
+  @@index([userId, chatId])
+}
+
+// ─────────────────────────────────────────────
+// BANS
+// ─────────────────────────────────────────────
+
+model Ban {
+  id          String    @id @default(uuid())
+  userId      String
+  chatId      String
+  reason      String?
+  issuedById  String?
+  isPermanent Boolean   @default(false)
+  expiresAt   DateTime?
+  isActive    Boolean   @default(true)
+  createdAt   DateTime  @default(now())
+
+  user        User      @relation(fields: [userId], references: [id])
+  chat        Chat      @relation(fields: [chatId], references: [id])
+
+  @@index([userId, chatId])
+}
+
+// ─────────────────────────────────────────────
+// MUTES
+// ─────────────────────────────────────────────
+
+model Mute {
+  id          String    @id @default(uuid())
+  userId      String
+  chatId      String
+  reason      String?
+  issuedById  String?
+  expiresAt   DateTime?
+  isActive    Boolean   @default(true)
+  createdAt   DateTime  @default(now())
+
+  user        User      @relation(fields: [userId], references: [id])
+  chat        Chat      @relation(fields: [chatId], references: [id])
+
+  @@index([userId, chatId])
+}
+
+// ─────────────────────────────────────────────
+// MODERATION LOGS
+// ─────────────────────────────────────────────
+
+model ModerationLog {
+  id          String      @id @default(uuid())
+  chatId      String
+  userId      String?
+  action      LogAction
+  reason      String?
+  metadata    Json?       // extra data (message content, AI scores, etc.)
+  performedBy String?     // admin userId
+  createdAt   DateTime    @default(now())
+
+  chat        Chat        @relation(fields: [chatId], references: [id])
+  user        User?       @relation(fields: [userId], references: [id])
+
+  @@index([chatId, createdAt])
+}
+
+enum LogAction {
+  WARN
+  MUTE
+  UNMUTE
+  BAN
+  UNBAN
+  KICK
+  DELETE_MESSAGE
+  WHITELIST_ADD
+  WHITELIST_REMOVE
+  SETTINGS_CHANGE
+  RAID_MODE_ON
+  RAID_MODE_OFF
+  AI_DETECTION
+  EDIT_DETECTED
+  SPAM_DETECTED
+  LINK_DETECTED
+  BANNED_WORD_DETECTED
+}
+
+// ─────────────────────────────────────────────
+// EDIT MONITORING
+// ─────────────────────────────────────────────
+
+model EditLog {
+  id              String   @id @default(uuid())
+  chatId          String
+  userId          BigInt
+  messageId       BigInt
+  originalText    String?
+  editedText      String?
+  actionTaken     Action?
+  flagged         Boolean  @default(false)
+  createdAt       DateTime @default(now())
+
+  chat            Chat     @relation(fields: [chatId], references: [id])
+
+  @@index([chatId, userId])
+}
+
+// ─────────────────────────────────────────────
+// WHITELIST
+// ─────────────────────────────────────────────
+
+model Whitelist {
+  id        String   @id @default(uuid())
+  userId    String
+  chatId    String
+  addedBy   String?
+  createdAt DateTime @default(now())
+
+  user      User     @relation(fields: [userId], references: [id])
+  chat      Chat     @relation(fields: [chatId], references: [id])
+
+  @@unique([userId, chatId])
+}
+
+// ─────────────────────────────────────────────
+// BANNED WORDS
+// ─────────────────────────────────────────────
+
+model BannedWord {
+  id        String   @id @default(uuid())
+  chatId    String
+  word      String
+  isRegex   Boolean  @default(false)
+  addedBy   String?
+  createdAt DateTime @default(now())
+
+  chat      Chat     @relation(fields: [chatId], references: [id])
+
+  @@unique([chatId, word])
+}
+
+// ─────────────────────────────────────────────
+// LINK SETTINGS (auto-reply with "-")
+// ─────────────────────────────────────────────
+
+model LinkSettings {
+  id          String   @id @default(uuid())
+  chatId      String   @unique
+  isEnabled   Boolean  @default(true)
+  content     String?
+  mediaFileId String?
+  mediaType   String?  // "photo" | "video" | "document"
+  buttonLabel String?
+  buttonUrl   String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  chat        Chat     @relation(fields: [chatId], references: [id])
+}
+
+// ─────────────────────────────────────────────
+// RAID EVENTS
+// ─────────────────────────────────────────────
+
+model RaidEvent {
+  id          String   @id @default(uuid())
+  chatId      String
+  joinCount   Int
+  windowSecs  Int
+  startedAt   DateTime @default(now())
+  endedAt     DateTime?
+  isActive    Boolean  @default(true)
+
+  chat        Chat     @relation(fields: [chatId], references: [id])
+}
+
+// ─────────────────────────────────────────────
+// CHAT MEMBERS (roles)
+// ─────────────────────────────────────────────
+
+model ChatMember {
+  id        String   @id @default(uuid())
+  chatId    String
+  userId    String
+  role      Role     @default(MEMBER)
+  joinedAt  DateTime @default(now())
+
+  chat      Chat     @relation(fields: [chatId], references: [id])
+  user      User     @relation(fields: [userId], references: [id])
+
+  @@unique([chatId, userId])
+}
+
+enum Role {
+  OWNER
+  SUPER_ADMIN
+  ADMIN
+  MODERATOR
+  TRUSTED
+  MEMBER
+}
